@@ -4,6 +4,24 @@
 >
 > **process-archive.md 的讀法**：預設不讀。要回溯時先 Grep 關鍵字（日期、功能名、表名）定位，再用 offset/limit 只讀那一筆，不得整份讀進來。
 
+## 2026-11-30 — worktree 改開成目前工作區的 (w) 分頁，合併進 main 後自動刪除（3d9330f，未發版）
+
+**變更**
+- 三個建立入口（右鍵／快捷鍵對話框、`panex-cli open --worktree`、Claude Code 的 `WorktreeCreate` hook）都不再開側欄工作區，改在目前（或呼叫者）的工作區插入一個分頁，標題是分支名，分頁列在名稱後畫 `(w)`（`render.ts::wtMark`，不寫進 `tabTitle`，`list`／`send` 比對不受影響）。共用 `worktree-dialog.ts::openWorktreeTab`；群組標題列的「在這個 repo 開新 worktree…」放進群組的主工作區。新建的 worktree 不再進 repo 群組（群組功能本身保留給舊工作區）。
+- 合併後自動刪除：`git_worktree_add` 在 worktree 的管理資料夾（`.git/worktrees/<名>/panex-base`）記下起點 commit；`git.rs::worktrees_merged` 只回報「有起點記錄、起點後有新 commit、HEAD 是 main／master（本機或 origin，不 fetch）的祖先、沒有未 commit 變更、分支不是主線」的 worktree。前端 `control.ts::sweepMergedWorktrees` 在焦點回來、任一提示字元、啟動、Stop hook、離開 (w) 分頁時檢查，資料夾裡有 agent 在工作、狀態沒看過、或正顯示中就等下一次；先關分頁再 `git_worktree_remove_merged`（後端重判一次、分支要一致才 `branch -D`），失敗跳系統通知。
+- 刪除對話框改以分頁為單位（分頁右鍵「關閉分頁並刪除 worktree…」只關開在該資料夾的分頁）；工作區右鍵的刪除項目只剩「整個工作區都在 worktree 裡」的舊工作區才出現。
+- 文字：設定說明、快捷鍵名稱、`panex-cli help`、worktree-guard 理由、`skills/panex/SKILL.md`（清理改成「merge 進 main 就好，panex 會刪」，不合併的才用右鍵或 `worktree-remove`）。
+
+**為什麼**
+- 使用者不要 worktree 佔側欄一列，要在同一個工作區開一個 session 分頁、用 (w) 一眼看出是 worktree；合併到 main 之後要自動清掉 worktree 與分支。
+- 起點記錄是必要的：剛從 main 開出的分支本來就是 main 的祖先，只看祖先關係會一開就被刪。刪分支用 `-D` 而非 `-d`：`-d` 只看主 checkout 當下簽出的分支，主 checkout 停在別的功能分支時會拒刪已併進 main 的分支（使用者的 ltc 就是這種狀態）。
+
+**驗證與下一步**
+- Rust 58、前端 54 全過；測試實例實機驗了 `panex-cli open --worktree` → (w) 分頁、新 worktree 不被刪、commit＋ff merge 進 main 後分頁關閉且資料夾與分支消失。對話框與 hook 兩條路徑沒實機跑。
+- squash／rebase merge 偵測不到（保守不刪），要用右鍵手動刪；舊的 worktree（沒有起點記錄）永遠不自動刪。
+- hook 路徑（`claude -w`）的 (w) 分頁仍自動跑 `claude`（沿用 11-10 的決定），等於同一 worktree 兩個 session，使用者若嫌多再改。
+- 待辦：`overview.md` 相關列要更新（archive-to-context）；網站、README、`shot-worktrees.png` 的 worktree 描述與截圖已過時；尚未發版。
+
 ## 2026-11-12 — worktree 裡自己的 claude 刪自己所在的 worktree 刪不掉，改成延後刪除，發佈 v0.7.24
 
 **變更**
