@@ -16,6 +16,7 @@ import { openCloseAsk } from "./close-ask";
 import { setCollapsed, tidyGroups } from "./groups";
 import { canHide, isHidden, setHidden, visibleOrder } from "./hidden";
 import { refreshMem } from "./mem";
+import { sweepMergedWorktrees } from "./control";
 
 /** Shows a tab (switching workspace if needed). Only the visible tab keeps a WebGL context. */
 export function showTab(id: string) {
@@ -24,6 +25,8 @@ export function showTab(id: string) {
   if (!tab || !ws) return;
   if (S.visibleTabId && S.visibleTabId !== id) {
     const prev = tabs.get(S.visibleTabId);
+    // A merged worktree waits while its tab is on screen; leaving it is when it can go.
+    if (prev?.worktree) queueMicrotask(sweepMergedWorktrees);
     if (prev) {
       prev.el.hidden = true;
       // Browsers cap live WebGL contexts (~16); only the visible tab keeps one. The old one goes

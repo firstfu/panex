@@ -47,13 +47,17 @@ Answers are one line of JSON on stdout. Exit code: 0 ok, 1 error, 2 wait timed o
 
 panex-cli open [--cwd DIR] [--worktree BRANCH [--base BRANCH]] [--title TEXT] [-- COMMAND...]
     Opens a new workspace (sidebar entry) with one tab and types COMMAND into its shell.
-    The tab starts at once but is not brought to the front; the user sees it in the sidebar.
+    With --worktree it opens a tab marked (w) next to yours, in your workspace, instead.
+    The tab starts at once but is not brought to the front; the user sees it in the sidebar
+    (a worktree tab: in your workspace's tab bar).
     --cwd       folder for the tab (default: the current folder)
     --worktree  first runs `git worktree add` for BRANCH (created from --base, or the current
                 HEAD, if it doesn't exist) next to the repo of --cwd, and opens the tab there.
                 The files in panex's worktree.copyFiles setting are copied in and
-                worktree.setupCommand runs before COMMAND.
-    --title     sidebar name (default: the branch, or the folder name)
+                worktree.setupCommand runs before COMMAND (default COMMAND: claude).
+                Once the branch has new commits merged into main and nothing uncommitted,
+                panex closes the tab and deletes the worktree and the branch by itself.
+    --title     workspace or tab name (default: the branch, or the folder name)
     COMMAND     typed into the tab's shell (cmd on Windows by default). Arguments with spaces
                 are wrapped in double quotes. Keep it short: put long instructions in a file
                 and point the agent at it, e.g. -- claude "Do what TASK.md says, then commit".
@@ -101,7 +105,7 @@ panex-cli send TAB -          (TEXT from stdin, for long or multi-line messages)
 /// everywhere, so this must also work outside panex.
 /// - In a panex tab, panex makes the worktree its own way (`<repo>-worktrees/<name>`, the files
 ///   in worktree.copyFiles copied in) and, when it is for the session itself rather than a
-///   subagent, moves the tab into a new workspace under the repo in the sidebar.
+///   subagent, opens a (w) tab for it next to the session's tab.
 /// - Outside panex, or when panex can't be reached, it does what Claude Code does by default:
 ///   `.claude/worktrees/<name>` on a new branch `worktree-<name>`.
 ///
@@ -196,9 +200,10 @@ fn worktree_guard() {
 }
 
 const SHELL_GUARD_REASON: &str = "This session runs inside panex, so do not create git worktrees with git directly: \
-panex would not show them in its sidebar. Run `panex-cli help`, then use `panex-cli open --worktree <branch> [--base <branch>]` \
-instead. To hand the work to a new agent, add `-- claude \"<task>\"` (no `panex-cli wait` unless the user asked you to wait); with no command it just \
-opens a workspace with a shell in the worktree and prints its path. Only the files in panex's worktree.copyFiles setting are \
+panex would not give them a (w) tab or clean them up after the merge. Run `panex-cli help`, then use \
+`panex-cli open --worktree <branch> [--base <branch>]` instead. To hand the work to a new agent, add `-- claude \"<task>\"` \
+(no `panex-cli wait` unless the user asked you to wait); with no command it opens a (w) tab running plain `claude` in the \
+worktree and prints its path. Only the files in panex's worktree.copyFiles setting are \
 copied in, so copy any other untracked files the work needs (local config and the like) into the printed path yourself. \
 Worktrees under the system temp folder are not blocked.";
 

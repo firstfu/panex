@@ -1,14 +1,15 @@
-// The "new worktree" dialog: `git worktree add` from the current tab's repo, then a new
-// workspace in it, with copied files and the optional setup command, grouped with its repo.
+// The "new worktree" dialog: `git worktree add` from the current tab's repo, then a new tab in the
+// current workspace (marked (w) in the tab bar), with copied files and the optional setup command.
 
 import { invoke } from "@tauri-apps/api/core";
 import { t as tr } from "./i18n";
-import { type Workspace } from "./types";
-import { $, newId, newWsId } from "./util";
-import { S, activeTab, workspaces } from "./state";
-import { insertInRepoGroup } from "./groups";
+import { $, newId } from "./util";
+import { S, activeTab, tabs, workspaces } from "./state";
+import { groupLead, groupMembers } from "./groups";
 import { createTab } from "./terminal";
 import { showTab } from "./workspaces";
+import { saveSession } from "./session";
+import { scheduleRender } from "./render";
 import { hideCtx } from "./context-menu";
 
 export const wtEl = $("wt");
@@ -18,8 +19,7 @@ const wtBaseEl = $<HTMLInputElement>("wt-base");
 const wtErrEl = $("wt-err");
 const wtOkEl = $<HTMLButtonElement>("wt-ok");
 let wtCwd: string | undefined;
-let wtFrom: string | undefined; // workspace it was opened from, which joins the repo's group
-let wtAfter: string | undefined;
+let wtWs: string | undefined; // workspace the new tab goes into
 
 /** `git worktree add` next to cwd's repo, copying the files named in worktree.copyFiles; `reuse` returns one already there. */
 export function addWorktree(cwd: string, branch: string, base: string | null, reuse = false) {
@@ -33,12 +33,39 @@ export function worktreeSetup(): string | undefined {
   return typeof setup === "string" && setup.trim() ? setup.trim() : undefined;
 }
 
+interface WorktreeTab {
+  path: string; // the worktree folder
+  wsId: string; // workspace the tab goes into
+  after?: string; // tab it goes right after (default: the end)
+  title: string; // the branch
+  copied: string[]; // files copied into the worktree, noted in the new tab
+  input?: string; // typed into the shell once it starts
+}
+
+/**
+ * A worktree gets a tab of its own in an existing workspace, not a sidebar entry; the tab bar marks it (w).
+ * The caller shows or spawns it.
+ * @returns the new tab
+ */
+export function openWorktreeTab(o: WorktreeTab) {
+  const ws = workspaces.get(o.wsId)!;
+  const tab = createTab({ id: newId(), shell: S.settings.defaultShell, cwd: o.path }, ws.id);
+  tab.customTitle = o.title;
+  tab.initialInput = o.input;
+  if (o.copied.length) tab.term.write(`\x1b[90m${tr("已複製：{files}", { files: o.copied.join(", ") })}\x1b[0m\r\n`);
+  const at = o.after ? ws.tabs.indexOf(o.after) : -1;
+  ws.tabs.splice(at < 0 ? ws.tabs.length : at + 1, 0, tab.id);
+  saveSession();
+  scheduleRender();
+  return tab;
+}
+
 /** Opens the dialog for the current tab's repo, or for `at` (a group's header: its main checkout). */
-export function openWorktreeDialog(at?: { cwd: string; base: string; after: string }) {
+export function openWorktreeDialog(at?: { cwd: string; base: string }) {
   const tab = activeTab();
   wtCwd = at ? at.cwd : tab?.branch ? tab.cwd : undefined;
-  wtFrom = at ? undefined : S.activeWsId;
-  wtAfter = at?.after;
+  // From a group's header the tab goes into the group's main workspace (the one open in the main checkout).
+  wtWs = (at && groupLead(at.cwd, groupMembers(at.cwd))) || S.activeWsId;
   hideCtx();
   wtBranchEl.value = "";
   wtBaseEl.value = at ? at.base : tab?.branch ?? "";
@@ -68,13 +95,10 @@ async function createWorktree() {
   try {
     const wt = await addWorktree(wtCwd, branch, wtBaseEl.value.trim() || null);
     wtEl.hidden = true;
-    const ws: Workspace = { id: newWsId(), tabs: [], customTitle: branch };
-    workspaces.set(ws.id, ws);
-    insertInRepoGroup(ws, wt.repo, wtFrom, wtAfter);
-    const tab = createTab({ id: newId(), shell: S.settings.defaultShell, cwd: wt.path }, ws.id);
-    tab.initialInput = worktreeSetup();
-    if (wt.copied.length) tab.term.write(`\x1b[90m${tr("已複製：{files}", { files: wt.copied.join(", ") })}\x1b[0m\r\n`);
-    ws.tabs.push(tab.id);
+    const wsId = wtWs && workspaces.has(wtWs) ? wtWs : S.activeWsId;
+    if (!wsId) return;
+    const cur = workspaces.get(wsId)?.activeTab;
+    const tab = openWorktreeTab({ path: wt.path, wsId, after: cur && tabs.has(cur) ? cur : undefined, title: branch, copied: wt.copied, input: worktreeSetup() });
     showTab(tab.id);
   } catch (e) {
     wtErrEl.textContent = String(e);

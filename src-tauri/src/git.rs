@@ -183,6 +183,7 @@ pub fn git_worktree_add(cwd: String, branch: String, base: Option<String>, copy_
         let base = base.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or("HEAD");
         git(cwd, &["worktree", "add", "-b", branch, &path_str, base])?;
     }
+    mark_base(&path);
 
     let mut copied = Vec::new();
     for rel in copy_files {
@@ -303,6 +304,90 @@ fn worktree_remove(path: &Path, force: bool, branch: Option<&str>) -> Result<(),
         let _ = fs::remove_dir(parent);
     }
     Ok(())
+}
+
+/// panex 建 worktree 時記下的起點 commit，放在 worktree 自己的管理資料夾（`.git/worktrees/<名字>/`）：
+/// 重開 panex 還在，worktree 刪掉就跟著消失。判斷「已合併」要靠它：剛從 main 開出來的分支本來就是 main 的祖先，
+/// 不能因此被當成已合併刪掉。
+const BASE_FILE: &str = "panex-base";
+
+fn mark_base(worktree: &Path) {
+    let (Ok(dir), Ok(head)) = (git(worktree, &["rev-parse", "--absolute-git-dir"]), git(worktree, &["rev-parse", "HEAD"])) else { return };
+    let _ = fs::write(Path::new(&dir).join(BASE_FILE), head);
+}
+
+/// 會被當成「主線」的分支：本機與 origin 的 main／master，有哪個看哪個（不 fetch）。
+const MAINLINES: [&str; 4] = ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"];
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct MergedWorktree {
+    /// worktree 的最上層資料夾。
+    path: String,
+    /// 它簽出的分支，刪 worktree 後一併刪掉。
+    branch: String,
+}
+
+/// 從 `paths`（(w) 分頁的 cwd）挑出「分支已經併進 main」的 worktree，前端關掉分頁後自動刪除 worktree 與分支。
+/// 條件全部成立才算：panex 建的（有起點記錄，使用者自己開的 worktree 永遠不自動刪）、起點之後有新 commit、
+/// HEAD 是 main／master（本機或 origin）的祖先、沒有未 commit 的變更、分支本身不是主線。
+/// squash merge 與 rebase merge 會產生新的 commit，祖先關係不成立，所以不會被偵測到（保守：寧可不刪）。
+/// @param paths 要檢查的資料夾
+/// @returns 已合併的 worktree，同一個 worktree 只列一次
+#[tauri::command]
+pub async fn worktrees_merged(paths: Vec<String>) -> Result<Vec<MergedWorktree>, String> {
+    blocking(move || {
+        let mut out: Vec<MergedWorktree> = Vec::new();
+        for p in paths {
+            if let Some(m) = worktree_merged(Path::new(&p)) {
+                if !out.iter().any(|o| o.path == m.path) {
+                    out.push(m);
+                }
+            }
+        }
+        out
+    })
+    .await
+}
+
+fn worktree_merged(cwd: &Path) -> Option<MergedWorktree> {
+    // 每個提示字元都會跑，所以便宜的先：沒有起點記錄、起點後沒有新 commit、沒併進主線，就不必跑 status。
+    if !cwd.exists() {
+        return None;
+    }
+    let dir = git(cwd, &["rev-parse", "--absolute-git-dir"]).ok()?;
+    let base = fs::read_to_string(Path::new(&dir).join(BASE_FILE)).ok()?;
+    let head = git(cwd, &["rev-parse", "HEAD"]).ok()?;
+    if head == base.trim() {
+        return None;
+    }
+    let merged = MAINLINES.iter().any(|r| {
+        git(cwd, &["rev-parse", "--verify", "--quiet", r]).is_ok() && git(cwd, &["merge-base", "--is-ancestor", &head, r]).is_ok()
+    });
+    if !merged {
+        return None;
+    }
+    let info = worktree_info(cwd).ok()?;
+    let branch = info.branch?;
+    if info.changes > 0 || MAINLINES.iter().any(|r| r.rsplit('/').next() == Some(branch.as_str())) {
+        return None;
+    }
+    Some(MergedWorktree { path: info.path, branch })
+}
+
+/// 刪掉已合併的 worktree 與它的分支。刪之前再判斷一次（偵測到刪除之間可能又有新 commit 或變更），
+/// 分支也必須還是同一個；確認過了才用 `git branch -D`：`-d` 只看主 checkout 目前簽出的分支，
+/// 主 checkout 不在 main 時會拒刪已併進 main 的分支。
+/// 前端要先關掉開在裡面的分頁：Windows 不能刪被當成 cwd 的資料夾。
+#[tauri::command]
+pub async fn git_worktree_remove_merged(path: String, branch: String) -> Result<(), String> {
+    blocking(move || remove_merged(Path::new(&path), &branch)).await?
+}
+
+fn remove_merged(path: &Path, branch: &str) -> Result<(), String> {
+    match worktree_merged(path) {
+        Some(m) if m.branch == branch => worktree_remove(path, false, Some(branch)),
+        _ => Err(format!("{} is no longer a clean worktree merged into main; left as it is", path.display())),
+    }
 }
 
 /// 從 `paths`（側欄裡 worktree 分頁的 cwd）挑出「所在的 worktree 已經被刪掉」的那些，讓前端收掉側欄的工作區。
@@ -706,6 +791,44 @@ mod tests {
         assert!(!base.join("repo-worktrees").exists(), "the empty -worktrees folder goes too");
         assert!(git(&main, &["rev-parse", "--verify", "--quiet", "refs/heads/feat/b"]).is_err(), "branch deleted");
         assert_eq!(git(&main, &["worktree", "list", "--porcelain"]).unwrap().matches("worktree ").count(), 1);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn merged_only_after_new_commits_reach_main() {
+        let base = temp_base("panex-git-merged-test");
+        let _ = fs::remove_dir_all(&base);
+        let main = base.join("repo");
+        fs::create_dir_all(&main).unwrap();
+        let run = |dir: &Path, args: &[&str]| git(dir, args).unwrap();
+        let commit = |dir: &Path, m: &str| run(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m]);
+        run(&main, &["init", "-q", "-b", "main"]);
+        commit(&main, "x");
+        let wt = PathBuf::from(git_worktree_add(main.to_string_lossy().into(), "feat/m".into(), None, vec![], None).unwrap().path);
+        assert_eq!(worktree_merged(&wt), None, "a fresh branch is an ancestor of main but has nothing merged");
+
+        commit(&wt, "work");
+        assert_eq!(worktree_merged(&wt), None, "committed, not merged yet");
+        run(&main, &["merge", "-q", "--ff-only", "feat/m"]);
+        fs::write(wt.join("dirty.txt"), "x").unwrap();
+        assert_eq!(worktree_merged(&wt), None, "uncommitted changes keep it");
+        fs::remove_file(wt.join("dirty.txt")).unwrap();
+        let m = worktree_merged(&wt.join(".")).expect("merged into main");
+        assert_eq!(m.branch, "feat/m");
+
+        // 使用者自己開的 worktree（沒有 panex 的起點記錄）永遠不自動刪。
+        let own = base.join("own");
+        run(&main, &["worktree", "add", "-q", "-b", "own", &own.to_string_lossy()]);
+        commit(&own, "own work");
+        run(&main, &["merge", "-q", "--ff-only", "own"]);
+        assert_eq!(worktree_merged(&own), None);
+
+        // 主 checkout 不在 main 上（例如在別的功能分支）也要刪得掉分支。
+        run(&main, &["checkout", "-q", "-b", "other"]);
+        assert!(remove_merged(&wt, "wrong").is_err(), "a different branch is never deleted");
+        remove_merged(&wt, &m.branch).unwrap();
+        assert!(!wt.exists());
+        assert!(git(&main, &["rev-parse", "--verify", "--quiet", "refs/heads/feat/m"]).is_err(), "branch deleted");
         let _ = fs::remove_dir_all(&base);
     }
 }

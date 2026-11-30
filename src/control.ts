@@ -13,15 +13,15 @@ import { S, activeWs, tabTitle, tabs, workspaces, wsOrder, wsTitle } from "./sta
 import { saveSession } from "./session";
 import { createTab, refreshBranch, spawn, startInBackground } from "./terminal";
 import { scheduleRender } from "./render";
-import { addWorktree, worktreeSetup } from "./worktree-dialog";
-import { groupLead, groupMembers, inFolder, insertInRepoGroup, tidyGroups } from "./groups";
+import { addWorktree, openWorktreeTab, worktreeSetup } from "./worktree-dialog";
+import { groupLead, groupMembers, inFolder, tidyGroups } from "./groups";
 import { closeTabs, showWorkspace } from "./workspaces";
 import { notify, workingTabs } from "./agent";
 import { cleanText, matchTargets } from "./remote";
 
 interface OpenArgs {
   cwd: string;
-  from?: string; // tab that asked; the new workspace goes right below its workspace
+  from?: string; // tab that asked; a worktree tab goes next to it, a new workspace right below its workspace
   worktree?: string;
   base?: string;
   title?: string;
@@ -30,33 +30,52 @@ interface OpenArgs {
 
 /** Caller tab → the workspace it opened last. */
 const lastOpened = new Map<string, string>();
+/** Caller tab → the worktree tab it opened last, so the next one goes after it and they keep their order. */
+const lastTab = new Map<string, string>();
 
 async function open(a: OpenArgs) {
-  let cwd = a.cwd;
-  let copied: string[] = [];
-  let repo: string | undefined;
   const input: string[] = [];
   if (a.worktree) {
-    const wt = await addWorktree(cwd, a.worktree, a.base || null);
-    cwd = wt.path;
-    copied = wt.copied;
-    repo = wt.repo;
+    const wt = await addWorktree(a.cwd, a.worktree, a.base || null);
     const setup = worktreeSetup();
     if (setup) input.push(setup);
+    // A worktree without a command still gets a Claude Code session of its own; focus stays where it is.
+    input.push(a.command || "claude");
+    const tab = await worktreeTab(a.from ?? "", wt.path, a.title || a.worktree, wt.copied, input);
+    return { tab: tab.id, cwd: wt.path };
   }
-  // A worktree without a command still gets a Claude Code session of its own; focus stays where it is.
   if (a.command) input.push(a.command);
-  else if (a.worktree) input.push("claude");
-  const tab = await openWorkspace({ cwd, from: a.from ?? "", title: a.title || a.worktree, repo, copied, input });
-  return { tab: tab.id, cwd };
+  const tab = await openWorkspace({ cwd: a.cwd, from: a.from ?? "", title: a.title, input });
+  return { tab: tab.id, cwd: a.cwd };
+}
+
+/**
+ * A worktree opens as a tab (marked (w)) in the caller's workspace, after the caller's tab or the last
+ * worktree tab it opened, and starts in the background without switching to it. Without a caller
+ * (not from a panex tab) it goes into the workspace on screen.
+ * @returns the new tab
+ * @throws when there is no workspace to put it in, or the shell does not start
+ */
+async function worktreeTab(from: string, path: string, title: string, copied: string[], input: string[]) {
+  const caller = tabs.get(from);
+  const wsId = caller?.wsId ?? S.activeWsId;
+  const ws = workspaces.get(wsId ?? "");
+  if (!ws) throw "no workspace to open the worktree tab in";
+  const prev = lastTab.get(from);
+  const after = prev && ws.tabs.includes(prev) ? prev : caller && ws.tabs.includes(caller.id) ? caller.id : ws.activeTab;
+  // The shell reads the lines one after another, so setup finishes before the command starts.
+  const tab = openWorktreeTab({ path, wsId: ws.id, after, title, copied, input: input.join("\r") || undefined });
+  lastTab.set(from, tab.id);
+  // Not shown, so start it here instead of on first view; xterm attaches when the user opens it.
+  await spawn(tab);
+  if (!tab.running) throw "the shell did not start";
+  return tab;
 }
 
 interface NewWorkspace {
   cwd: string;
   from: string; // tab that asked; the new workspace goes right below its workspace
   title?: string;
-  repo?: string; // main checkout, when cwd is a worktree of it
-  copied: string[]; // files copied into the worktree, noted in the new tab
   input: string[]; // lines typed into the shell once it starts
 }
 
@@ -69,22 +88,18 @@ async function openWorkspace(o: NewWorkspace) {
   const ws: Workspace = { id: newWsId(), tabs: [], customTitle: o.title || undefined };
   workspaces.set(ws.id, ws);
   // Below the caller's workspace, after the ones it opened before, so they keep their order.
-  // A worktree joins its repo's group; anything else stays in the caller's group, if any.
+  // It stays in the caller's group, if any. (Worktrees open as tabs instead: worktreeTab.)
   const callerWs = tabs.get(o.from)?.wsId;
   const prev = lastOpened.get(o.from);
   const anchor = prev && workspaces.has(prev) ? prev : callerWs;
-  if (o.repo) insertInRepoGroup(ws, o.repo, callerWs, anchor);
-  else {
-    ws.group = workspaces.get(callerWs ?? "")?.group;
-    const after = wsOrder.indexOf(anchor ?? "");
-    wsOrder.splice(after < 0 ? wsOrder.length : after + 1, 0, ws.id);
-    tidyGroups();
-  }
+  ws.group = workspaces.get(callerWs ?? "")?.group;
+  const after = wsOrder.indexOf(anchor ?? "");
+  wsOrder.splice(after < 0 ? wsOrder.length : after + 1, 0, ws.id);
+  tidyGroups();
   lastOpened.set(o.from, ws.id);
   const tab = createTab({ id: newId(), shell: S.settings.defaultShell, cwd: o.cwd }, ws.id);
   ws.tabs.push(tab.id);
   ws.activeTab = tab.id;
-  if (o.copied.length) tab.term.write(`\x1b[90m${tr("已複製：{files}", { files: o.copied.join(", ") })}\x1b[0m\r\n`);
   // The shell reads the lines one after another, so setup finishes before the command starts.
   if (o.input.length) tab.initialInput = o.input.join("\r");
   saveSession();
@@ -104,9 +119,8 @@ interface WorktreeArgs {
 
 /**
  * Claude Code wants a worktree (its WorktreeCreate hook): make it panex's way, next to the repo,
- * and give the folder its own workspace (a shell in it) under the repo's group. The tab Claude
- * runs in stays where it is: the conversation belongs to the workspace it was started in, and the
- * worktree is another folder, shown as its own row the user can open to run or look at things there.
+ * and give the folder a (w) tab of its own next to the tab Claude runs in. That tab stays where it
+ * is: the conversation belongs to the tab it was started in, and the worktree is another folder.
  * @returns `{ path }`, the worktree folder Claude Code moves the session into
  * @throws when git can't create the worktree (Claude Code then reports the failure)
  */
@@ -116,7 +130,7 @@ async function worktree(a: WorktreeArgs) {
   // Asked again for a worktree that already has a tab (Claude resuming a session in it): keep that one.
   if ([...tabs.values()].some((t) => inFolder(t.cwd, wt.path))) return { path: wt.path };
   const setup = worktreeSetup();
-  await openWorkspace({ cwd: wt.path, from: a.from, title: a.name, repo: wt.repo, copied: wt.copied, input: setup ? [setup, "claude"] : ["claude"] });
+  await worktreeTab(a.from, wt.path, a.name, wt.copied, setup ? [setup, "claude"] : ["claude"]);
   return { path: wt.path };
 }
 
@@ -294,6 +308,7 @@ let sweeping = false;
  * 沒有 worktree 分頁時不呼叫後端；後端只讀檔案系統、不開 git 程序。
  */
 export async function sweepGoneWorktrees() {
+  sweepMergedWorktrees();
   if (sweeping) return;
   // 還原後還沒被看過的分頁沒有 git 資訊，所以也看群組：在 repo 群組裡、cwd 卻不在主 checkout 底下，就是 worktree。
   const paths = new Set<string>();
@@ -323,6 +338,54 @@ export async function sweepGoneWorktrees() {
     // 檢查失敗就等下一次，側欄多留一列不要緊。
   } finally {
     sweeping = false;
+  }
+}
+
+let mergeCheck: Promise<void> | undefined;
+let mergeAgain = false;
+
+/**
+ * 分支已經併進 main 的 (w) 分頁：關掉開在那個 worktree 裡的分頁，刪掉 worktree 與分支（2026-11-30 使用者要求合併後自動清掉）。
+ * 只動 panex 建的 worktree（後端看起點記錄）、起點後有新 commit、沒有未 commit 的變更的；判斷在 git.rs::worktrees_merged。
+ * 這裡再擋：資料夾裡有分頁在工作、有沒看過的狀態（agent 剛做完的回覆）、或使用者正看著，就等下一次。
+ * 觸發點跟 sweepGoneWorktrees 一樣（焦點回來、提示字元、啟動），另加 agent 一輪結束與切換分頁：
+ * Claude 用工具 merge 不會有提示字元。沒有 (w) 分頁時不呼叫後端。
+ */
+export function sweepMergedWorktrees() {
+  if (mergeCheck) {
+    mergeAgain = true;
+    return;
+  }
+  mergeCheck = checkMerged().finally(() => {
+    mergeCheck = undefined;
+    if (mergeAgain) {
+      mergeAgain = false;
+      sweepMergedWorktrees();
+    }
+  });
+}
+
+async function checkMerged() {
+  const paths = [...new Set([...tabs.values()].filter((t) => t.worktree && t.cwd && !t.ssh).map((t) => t.cwd!))];
+  if (!paths.length) return;
+  let merged: { path: string; branch: string }[];
+  try {
+    merged = await invoke("worktrees_merged", { paths });
+  } catch {
+    return;
+  }
+  const busy = new Set(workingTabs().map((t) => t.id));
+  for (const m of merged) {
+    const inside = [...tabs.values()].filter((t) => !t.ssh && inFolder(t.cwd, m.path));
+    if (inside.some((t) => busy.has(t.id) || t.status !== "idle" || t.id === S.visibleTabId)) continue;
+    // 先關分頁：Windows 不能刪被 shell 當成 cwd 的資料夾（後端會重試幾次等程序結束）。
+    if (inside.length) closeTabs(inside.map((t) => t.id));
+    try {
+      await invoke("git_worktree_remove_merged", { path: m.path, branch: m.branch });
+    } catch (e) {
+      // 分頁已經關了，失敗要讓使用者知道，不然資料夾或分支會默默留著。
+      invoke("alert", { title: "panex", body: `${tr("合併後自動刪除 worktree 失敗：{path}", { path: m.path })}\n${String(e)}` }).catch(() => {});
+    }
   }
 }
 

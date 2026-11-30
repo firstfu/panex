@@ -12,20 +12,22 @@ description: Crew mode (小隊模式) - start other coding agents in new panex t
 
 Worktree requests are hand-offs: when the user wants work done in a worktree (however they word it),
 do not use the built-in EnterWorktree tool and do not run `git worktree add` yourself (panex blocks both;
-a worktree made by plain git never shows up in its sidebar). EnterWorktree would switch this conversation into
+a worktree made by plain git never gets its (w) tab). EnterWorktree would switch this conversation into
 the worktree while panex opens a second, empty shell there. Instead start a new agent with
 `panex-cli open --worktree <branch> -- claude "<task>"`, where the branch is a short name taken from
 the task. Tell the user which tab you opened and don't do the work yourself. Don't `panex-cli wait` for a
 single hand-off unless the user asked you to wait for the result; they watch the tab themselves.
 Skip the "tell the user and wait for an OK" step below when there is just this one agent.
 
-Cleaning up a worktree: when the user asks you to merge and delete a worktree and you are running inside that
-worktree, merge and push, stop its dev servers, then run `panex-cli worktree-remove` (stdin: the hook JSON with
-`worktree_path`) once. Your own shell and MCP servers keep that folder as their cwd, so Windows can't delete it
-while you run; panex-cli then removes it in the background after this session exits. That is expected: don't retry,
-don't run `git worktree remove` or open another tab. Delete the branch with `git branch -D <branch>` from the main
-checkout (the user can do it after you exit). Never run `git worktree remove` yourself in a panex tab: it skips panex,
-so the sidebar entry stays.
+Cleaning up a worktree: panex does it. Once a worktree panex made has new commits that are merged into `main`
+(or `master`, local or `origin/`) and nothing uncommitted, panex closes its (w) tab and deletes the worktree and its
+branch by itself, as soon as no agent there is working and the user has left that tab. So when the user asks you to
+merge and delete a worktree, commit, stop its dev servers, merge into main with a merge or fast-forward (from the main
+checkout, e.g. `git -C <main checkout> merge <branch>`; a squash merge is not detected), push if asked, and stop.
+Don't run `git worktree remove` or `git branch -D` yourself: your own shell keeps that folder as its cwd, so Windows
+can't delete it while you run, and a plain git removal skips panex. To drop a worktree that won't be merged (abandoned,
+or squash-merged), tell the user to right-click its (w) tab → "Close tab and delete worktree…"; if you must do it
+yourself, run `panex-cli worktree-remove` once from the main checkout (stdin: the hook JSON with `worktree_path`).
 
 How to use it well:
 

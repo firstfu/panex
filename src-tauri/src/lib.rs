@@ -94,6 +94,8 @@ pub fn run() {
             git::git_worktree_info,
             git::git_worktree_remove,
             git::worktrees_gone,
+            git::worktrees_merged,
+            git::git_worktree_remove_merged,
             git::git_branches,
             git::git_status,
             git::git_diff,

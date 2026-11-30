@@ -24,7 +24,7 @@ import { closeTab, newTab, newWorkspace, showTab, showWorkspace } from "./worksp
 import { scheduleGit, setGitOpen } from "./git-panel";
 import { refreshHooks, renderShellMenu, scheduleRender } from "./render";
 import { openCloseAsk } from "./close-ask";
-import { sweepGoneWorktrees, wireControl } from "./control";
+import { sweepGoneWorktrees, sweepMergedWorktrees, wireControl } from "./control";
 import { tidyGroups } from "./groups";
 import { refreshMem, syncLiveMem } from "./mem";
 import { refreshPerms } from "./settings-panel";
@@ -113,6 +113,7 @@ async function main() {
       else if (p.event === "Stop") {
         notify(tab, "done", p.message || tr("已完成"));
         scheduleGit(tab); // the agent's turn may have edited files or committed
+        sweepMergedWorktrees(); // ...or merged a worktree's branch into main
       }
       // An API error (rate limit, overload…) ends the turn instead of Stop; the user has to retry.
       else if (p.event === "StopFailure") {

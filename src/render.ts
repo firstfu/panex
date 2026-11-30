@@ -185,6 +185,13 @@ function memTag(ids: string[], cls: string) {
   return `<span class="${cls}" title="${esc(title)}">${fmtMemShort(bytes)}</span>`;
 }
 
+/** "(w)" after a tab's name when it is open in a linked worktree; the tooltip names the branch and main repo. */
+function wtMark(tab: Tab) {
+  if (!tab.worktree || !tab.repo) return "";
+  const title = esc(tr("git worktree，分支 {b}，主 repo：{repo}", { b: tab.branch ?? "", repo: tab.repo }));
+  return `<span class="h-wt" title="${title}">(w)</span>`;
+}
+
 /** Marks a linked worktree; outside a group (whose header names the repo) it also names the repo. */
 function worktreeTag(tab: Tab, grouped: boolean) {
   if (!tab.worktree || !tab.repo) return "";
@@ -240,7 +247,7 @@ function renderTabbar() {
     d.innerHTML =
       S.renaming?.kind === "tab" && S.renaming.id === tid
         ? renameInput
-        : `<span class="h-dot"></span><span class="h-name">${esc(tabTitle(t))}</span>${memTag([tid], "h-mem")}` +
+        : `<span class="h-dot"></span><span class="h-name">${esc(tabTitle(t))}</span>${wtMark(t)}${memTag([tid], "h-mem")}` +
           (hint ? `<span class="t-num">${hint}</span>` : "") +
           `<button class="h-close" title="${esc(withKey("關閉分頁", "closeTab"))}">×</button>`;
     return d;

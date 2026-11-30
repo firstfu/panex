@@ -8,7 +8,7 @@ import { keyLabel } from "./config";
 import { askCloseTab, askCloseTabs, askCloseWorkspaces, hideWorkspaces, moveTab, newTab, setColor, showWorkspace } from "./workspaces";
 import { canMove, groupMembers, groupName, inRepo, isCollapsed, joinGroup, leaveGroup, moveBy, moveToTop, repoName, setCollapsed, ungroup } from "./groups";
 import { openWorktreeDialog } from "./worktree-dialog";
-import { isWorktreeWs, openWorktreeRemove } from "./worktree-remove";
+import { isWorktreeTab, isWorktreeWs, openWorktreeRemove } from "./worktree-remove";
 import { startRename } from "./rename";
 import { canHide, isHidden, setHidden } from "./hidden";
 import { openUsage } from "./usage";
@@ -28,7 +28,7 @@ export function wsMenu(ws: Workspace): MenuItem[] {
     { colors: ws },
     "-",
     { label: tr("新分頁"), keys: keyLabel("newTab"), run: () => (showWorkspace(ws.id), newTab()) },
-    { label: tr("用新 worktree 開新工作區…"), keys: keyLabel("newWorktree"), run: () => (showWorkspace(ws.id), openWorktreeDialog()) },
+    { label: tr("用新 worktree 開新分頁…"), keys: keyLabel("newWorktree"), run: () => (showWorkspace(ws.id), openWorktreeDialog()) },
     ...groupItems(ws),
     copyPathItem(cwd),
     ...(CAN_MANAGE ? [{ label: tr("分頁總覽…"), keys: keyLabel("showUsage"), run: openUsage }] : []),
@@ -41,7 +41,7 @@ export function wsMenu(ws: Workspace): MenuItem[] {
       ? { label: tr("取消隱藏"), run: () => setHidden([ws.id], false) }
       : { label: tr("隱藏工作區"), run: () => hideWorkspaces([ws.id]), disabled: !canHide([ws.id]) },
     { label: tr("關閉工作區"), keys: keyLabel("closeWorkspace"), run: () => askCloseWorkspaces([ws.id]) },
-    ...(isWorktreeWs(ws) ? [{ label: tr("關閉工作區並刪除 worktree…"), run: () => openWorktreeRemove(ws) }] : []),
+    ...(isWorktreeWs(ws) ? [{ label: tr("關閉工作區並刪除 worktree…"), run: () => openWorktreeRemove(wsActiveTab(ws)!) }] : []),
     { label: tr("關閉其他工作區"), run: () => askCloseWorkspaces(others), disabled: !others.length },
     { label: tr("關閉下方工作區"), run: () => askCloseWorkspaces(wsOrder.slice(i + 1)), disabled: i === wsOrder.length - 1 },
     { label: tr("關閉上方工作區"), run: () => askCloseWorkspaces(wsOrder.slice(0, i)), disabled: i === 0 },
@@ -72,7 +72,7 @@ export function groupMenu(group: string): MenuItem[] {
   // Base the new worktree on the main checkout's branch when one of its tabs shows it.
   const main = members.flatMap((id) => workspaces.get(id)!.tabs.map((t) => tabs.get(t)!)).find((t) => t.repo && !t.worktree && t.branch);
   return [
-    { label: tr("在這個 repo 開新 worktree…"), run: () => openWorktreeDialog({ cwd: group, base: main?.branch ?? "", after: members[members.length - 1] }) },
+    { label: tr("在這個 repo 開新 worktree…"), run: () => openWorktreeDialog({ cwd: group, base: main?.branch ?? "" }) },
     { label: folded ? tr("展開") : tr("收合"), run: () => setCollapsed(group, !folded) },
     "-",
     { label: tr("上移"), run: () => moveBy(first, -1, true), disabled: !canMove(first, -1, true) },
@@ -102,6 +102,7 @@ export function tabMenu(tab: Tab): MenuItem[] {
     { label: tr("右移"), keys: keyLabel("moveTabRight"), run: () => moveTab(tab.id, i + 1), disabled: i === ws.tabs.length - 1 },
     "-",
     { label: tr("關閉分頁"), keys: keyLabel("closeTab"), run: () => askCloseTab(tab.id) },
+    ...(isWorktreeTab(tab) ? [{ label: tr("關閉分頁並刪除 worktree…"), run: () => openWorktreeRemove(tab) }] : []),
     { label: tr("關閉其他分頁"), run: () => askCloseTabs(others), disabled: !others.length },
     { label: tr("關閉右側分頁"), run: () => askCloseTabs(ws.tabs.slice(i + 1)), disabled: i === ws.tabs.length - 1 },
   ];
