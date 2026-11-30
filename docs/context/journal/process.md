@@ -4,6 +4,18 @@
 >
 > **process-archive.md 的讀法**：預設不讀。要回溯時先 Grep 關鍵字（日期、功能名、表名）定位，再用 offset/limit 只讀那一筆，不得整份讀進來。
 
+## 2026-11-30 — panex-cli open 的說明提醒 agent 別加延遲與 Git Bash 斜線參數，發佈 v0.7.27
+
+**變更**
+- `panex-cli help`（`src-tauri/src/bin/panex-cli.rs`）與 `skills/panex/SKILL.md`：COMMAND 前不要加 `timeout`／`sleep`；從 Git Bash 呼叫時 `/` 開頭的參數會被改寫成路徑（help 另寫 `MSYS_NO_PATHCONV=1`）。只改文字，沒改行為。
+- 版本號改到 0.7.27（同慣例九個檔）。前端 54、Rust 58 全過；CI 成功，release 已發布，兩個安裝檔與 `latest.json` 的 latest 轉址都指向 v0.7.27。
+
+**為什麼**
+- 另一個分頁的 agent 下了 `panex-cli open … -- timeout /T 25 /nobreak >nul && claude …`，MSYS 把 `/T`、`/nobreak` 改寫成路徑，cmd 的 `timeout` 報語法錯誤，claude 沒啟動。panex 本來就等分頁與 setup 好了才打指令，延遲沒有必要。
+
+**下一步**
+- 使用者更新到 0.7.27 後 skill 才會換新；若仍有 agent 加延遲或被改寫參數，再考慮在程式端處理。
+
 ## 2026-11-30 — worktree 改開成目前工作區的 (w) 分頁，合併進 main 後自動刪除，發佈 v0.7.26
 
 **變更**
