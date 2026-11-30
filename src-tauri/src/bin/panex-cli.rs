@@ -61,6 +61,9 @@ panex-cli open [--cwd DIR] [--worktree BRANCH [--base BRANCH]] [--title TEXT] [-
     COMMAND     typed into the tab's shell (cmd on Windows by default). Arguments with spaces
                 are wrapped in double quotes. Keep it short: put long instructions in a file
                 and point the agent at it, e.g. -- claude "Do what TASK.md says, then commit".
+                Don't add a delay (timeout, sleep): COMMAND is typed only once the tab and the
+                setup are ready. From Git Bash, arguments starting with / are turned into paths
+                (cmd's /T becomes T:/); prefix the call with MSYS_NO_PATHCONV=1 if you need one.
     Prints {"tab":"<id>","cwd":"<folder>"}.
 
 panex-cli wait TAB... [--timeout SECONDS]

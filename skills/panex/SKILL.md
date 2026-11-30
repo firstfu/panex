@@ -34,7 +34,9 @@ How to use it well:
 - Before opening more than one tab, tell the user what each agent will do and wait for an OK.
 - Give every agent its own worktree (`--worktree <branch>`), so they never edit the same files.
 - Write each agent's instructions into a file in its worktree (never a temp folder), and start it with a short
-  command such as `-- claude "Do what TASK.md says, then commit"`.
+  command such as `-- claude "Do what TASK.md says, then commit"`. Don't put a delay (`timeout`, `sleep`) in front
+  of it: panex types the command once the tab and its setup are ready. Your Bash tool (Git Bash) rewrites
+  arguments that start with `/` into paths, so cmd switches like `/T` arrive broken.
 - Wait with `panex-cli wait <tab>...`. `needs-input` means that agent is asking the user
   something: tell the user which tab, don't try to answer for them.
 - Collect results from git (`git diff <base>...<branch>`, `git log`), not from the screen.
