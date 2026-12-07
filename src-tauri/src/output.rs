@@ -300,7 +300,8 @@ mod tests {
         flow.sent(HIGH_WATER);
         let t = Instant::now();
         flow.wait_for_room();
-        assert!(t.elapsed() >= ACK_STALL);
+        // Windows can end a timed condvar wait a timer tick early.
+        assert!(t.elapsed() >= ACK_STALL - Duration::from_millis(100));
         // Stalled: no more waiting until the webview acks again.
         let t = Instant::now();
         flow.wait_for_room();

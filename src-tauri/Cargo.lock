@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "panex"
-version = "0.7.27"
+version = "0.7.28"
 dependencies = [
  "base64 0.23.1",
  "fontdb",

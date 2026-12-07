@@ -1,7 +1,7 @@
 # panex backend crate: the app (src/main.rs → lib.rs) and the panex-cli hook helper (src/bin).
 [package]
 name = "panex"
-version = "0.7.27"
+version = "0.7.28"
 description = "Open-source, cross-platform terminal for running many AI coding agents"
 license = "MIT"
 edition = "2024"
@@ -29,7 +29,7 @@ e2e = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-updater = "2"
@@ -53,7 +53,7 @@ libc = "0.2"
 
 # Transparent windows on macOS need the private API (enabled in tauri.macos.conf.json).
 [target.'cfg(target_os = "macos")'.dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 
 # Keep target/ small: full debuginfo for every dependency made it grow to tens of GB on Windows.
 # Our own code keeps file:line in backtraces; set `debug = true` temporarily to step through in a debugger.
