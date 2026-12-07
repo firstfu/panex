@@ -20,7 +20,7 @@ use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_I
 use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
 #[link(name = "ntdll")]
-extern "system" {
+unsafe extern "system" {
     fn NtQueryInformationProcess(process: HANDLE, class: u32, info: *mut std::ffi::c_void, len: u32, returned: *mut u32) -> i32;
 }
 /// PROCESSINFOCLASS's ProcessCommandLineInformation (Windows 8.1+): a UNICODE_STRING and its text.

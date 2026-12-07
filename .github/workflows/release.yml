@@ -98,9 +98,9 @@ jobs:
       # certificate so the app's identity (and with it the user's permissions) survives updates.
       - run: |
           if [ "$RUNNER_OS" = macOS ]; then
-            npx -y @tauri-apps/cli@2.12.3 build --config '{"bundle":{"macOS":{"signingIdentity":"panex Release Signing"}}}'
+            npx -y @tauri-apps/cli@2.13.0 build --config '{"bundle":{"macOS":{"signingIdentity":"panex Release Signing"}}}'
           else
-            npx -y @tauri-apps/cli@2.12.3 build
+            npx -y @tauri-apps/cli@2.13.0 build
           fi
         env:
           RUST_MIN_STACK: "134217728"

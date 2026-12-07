@@ -21,20 +21,20 @@ mod mac {
     use std::ffi::c_void;
 
     #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         pub fn AXIsProcessTrusted() -> u8;
         pub fn AXIsProcessTrustedWithOptions(options: *const c_void) -> u8;
         pub static kAXTrustedCheckOptionPrompt: *const c_void;
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         pub fn CGPreflightScreenCaptureAccess() -> u8;
         pub fn CGRequestScreenCaptureAccess() -> u8;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         pub static kCFBooleanTrue: *const c_void;
         pub static kCFTypeDictionaryKeyCallBacks: u8;
         pub static kCFTypeDictionaryValueCallBacks: u8;
