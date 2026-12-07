@@ -138,7 +138,10 @@ pub fn pty_spawn(
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => out.write(&buf[..n]),
+                Ok(n) => {
+                    out.write(&buf[..n]);
+                    out.wait_for_room();
+                }
             }
         }
     });

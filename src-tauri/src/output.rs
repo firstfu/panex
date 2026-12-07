@@ -6,6 +6,10 @@
 //! terminal query is answered without delay. Only what follows within the gap waits, briefly on
 //! the visible tab and longer on the others. Nothing runs while there is no output: the flusher
 //! thread sleeps on a condvar until a batch has something waiting.
+//!
+//! Flow control: the webview acks what its terminal has parsed (`pty_ack`). When too much is sent
+//! but not yet parsed, the tab's reader stops reading, so the pty pushes back on the program instead
+//! of xterm.js piling up a backlog (past 50 MB it throws output away, and Ctrl+C waits behind it).
 
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -17,6 +21,11 @@ const VISIBLE_GAP: Duration = Duration::from_millis(16);
 const HIDDEN_GAP: Duration = Duration::from_millis(250);
 /// Past this a batch goes out early, so a flood doesn't grow one huge buffer.
 const MAX_PENDING: usize = 1 << 20;
+/// Sent but not yet parsed by the terminal: past this the reader waits for acks.
+const HIGH_WATER: u64 = 8 << 20;
+/// A webview that stops acking (hung, or throttled while hidden) must not freeze the shell for good:
+/// with no ack this long, reading goes on as it did before flow control.
+const ACK_STALL: Duration = Duration::from_secs(2);
 
 /// When output is sent. Separate from the channel and the clock so it can be tested alone.
 struct Batch {
@@ -62,9 +71,58 @@ struct State {
 }
 
 impl State {
-    fn send(&self, data: Vec<u8>) {
+    /// Returns how many bytes reached the webview, which then owes an ack for them.
+    fn send(&self, data: Vec<u8>) -> u64 {
+        let n = data.len() as u64;
         // A send error means the webview is gone (reload/crash); the reader keeps draining.
-        let _ = self.channel.send(InvokeResponseBody::Raw(data));
+        if self.channel.send(InvokeResponseBody::Raw(data)).is_ok() { n } else { 0 }
+    }
+}
+
+/// Bytes sent to the webview that its terminal hasn't parsed yet.
+#[derive(Default)]
+struct Flow {
+    state: Mutex<FlowState>,
+    acked: Condvar,
+}
+
+#[derive(Default)]
+struct FlowState {
+    unacked: u64,
+    /// Acks stopped coming: don't hold the reader again until one arrives.
+    stalled: bool,
+}
+
+impl Flow {
+    fn sent(&self, n: u64) {
+        if n > 0 {
+            self.state.lock().unwrap().unacked += n;
+        }
+    }
+
+    fn ack(&self, n: u64) {
+        let mut f = self.state.lock().unwrap();
+        f.unacked = f.unacked.saturating_sub(n);
+        f.stalled = false;
+        self.acked.notify_all();
+    }
+
+    fn reset(&self) {
+        *self.state.lock().unwrap() = FlowState::default();
+        self.acked.notify_all();
+    }
+
+    /// Blocks while the terminal is too far behind, unless acks stop coming.
+    fn wait_for_room(&self) {
+        let mut f = self.state.lock().unwrap();
+        while f.unacked > HIGH_WATER && !f.stalled {
+            let before = f.unacked;
+            let (g, timeout) = self.acked.wait_timeout(f, ACK_STALL).unwrap();
+            f = g;
+            if timeout.timed_out() && f.unacked >= before {
+                f.stalled = true;
+            }
+        }
     }
 }
 
@@ -72,6 +130,7 @@ impl State {
 pub struct Outlet {
     id: String,
     state: Mutex<State>,
+    flow: Flow,
 }
 
 #[derive(Default)]
@@ -114,7 +173,7 @@ impl Flusher {
                 if due > now {
                     next = Some(next.map_or(due, |n| n.min(due)));
                 } else if let Some(data) = state.batch.take(now) {
-                    state.send(data);
+                    outlet.flow.sent(state.send(data));
                 }
             }
             shared = match next {
@@ -133,14 +192,25 @@ impl Flusher {
 
 impl Outlet {
     pub fn new(id: String, channel: Channel<InvokeResponseBody>) -> Arc<Self> {
-        let outlet = Arc::new(Outlet { id, state: Mutex::new(State { channel, batch: Batch::new() }) });
+        let outlet = Arc::new(Outlet {
+            id,
+            state: Mutex::new(State { channel, batch: Batch::new() }),
+            flow: Flow::default(),
+        });
         flusher().shared.lock().unwrap().outlets.push(Arc::downgrade(&outlet));
         outlet
     }
 
     /// The webview reloaded and handed a new channel for the running shell.
+    /// The new page starts with nothing owed, so a reader waiting on the old one goes on.
     pub fn replace_channel(&self, channel: Channel<InvokeResponseBody>) {
         self.state.lock().unwrap().channel = channel;
+        self.flow.reset();
+    }
+
+    /// Called by the reader after each write: holds it while the terminal is far behind.
+    pub fn wait_for_room(&self) {
+        self.flow.wait_for_room();
     }
 
     pub fn write(&self, data: &[u8]) {
@@ -148,7 +218,7 @@ impl Outlet {
         let gap = flusher.shared.lock().unwrap().gap(&self.id);
         let mut state = self.state.lock().unwrap();
         match state.batch.offer(data, Instant::now(), gap) {
-            Some(out) => state.send(out),
+            Some(out) => self.flow.sent(state.send(out)),
             None => {
                 drop(state);
                 flusher.notify();
@@ -160,8 +230,17 @@ impl Outlet {
     pub fn flush(&self) {
         let mut state = self.state.lock().unwrap();
         if let Some(data) = state.batch.take(Instant::now()) {
-            state.send(data);
+            self.flow.sent(state.send(data));
         }
+    }
+}
+
+/// The webview's terminal parsed this many bytes of the tab's output.
+#[tauri::command]
+pub fn pty_ack(id: String, bytes: u64) {
+    let outlet = flusher().shared.lock().unwrap().outlets.iter().filter_map(Weak::upgrade).find(|o| o.id == id);
+    if let Some(outlet) = outlet {
+        outlet.flow.ack(bytes);
     }
 }
 
@@ -204,6 +283,28 @@ mod tests {
         assert_eq!(b.due(GAP, t + GAP / 2), Some(t + GAP));
         assert_eq!(b.take(t + GAP).as_deref(), Some(&b"bc"[..]));
         assert_eq!(b.due(GAP, t + GAP), None);
+    }
+
+    #[test]
+    fn the_reader_waits_for_acks_and_gives_up_on_a_silent_webview() {
+        let flow = Arc::new(Flow::default());
+        flow.sent(HIGH_WATER + 1);
+        let f = flow.clone();
+        let t = Instant::now();
+        let h = std::thread::spawn(move || f.wait_for_room());
+        std::thread::sleep(Duration::from_millis(50));
+        flow.ack(2);
+        h.join().unwrap();
+        assert!(t.elapsed() < ACK_STALL);
+        flow.sent(10);
+        flow.sent(HIGH_WATER);
+        let t = Instant::now();
+        flow.wait_for_room();
+        assert!(t.elapsed() >= ACK_STALL);
+        // Stalled: no more waiting until the webview acks again.
+        let t = Instant::now();
+        flow.wait_for_room();
+        assert!(t.elapsed() < ACK_STALL);
     }
 
     #[test]

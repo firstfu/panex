@@ -10,7 +10,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { t as tr } from "./i18n";
-import { createDimFilter, squeezeBlankRuns, validSessionId, validSshTarget } from "./sanitize";
+import { createDimFilter, createDimFilterBytes, squeezeBlankRuns, validSessionId, validSshTarget } from "./sanitize";
 import { type SavedTab, type Tab } from "./types";
 import { termFontFamily } from "./settings";
 import { $ } from "./util";
@@ -28,8 +28,10 @@ import { keepResumeArgs } from "./resume-args";
 import { inFolder } from "./groups";
 import { IS_MAC } from "./platform";
 
-// 每個終端機一個 dim 過濾器與串流解碼器，原因見 createDimFilter。
-const outFilters = new WeakMap<Tab, { dim: (s: string) => string; dec: TextDecoder }>();
+// 每個終端機一個 dim 過濾器（有狀態，原因見 createDimFilter）與尚未回報給後端的已解析 bytes。
+const outFilters = new WeakMap<Tab, { dim: (b: Uint8Array) => Uint8Array; unacked: number }>();
+/** 累積到這麼多才回報一次（後端在約 8 MB 未回報時暫停讀取，見 output.rs 的流量控制）。 */
+const ACK_EVERY = 256 * 1024;
 
 const SNAPSHOT_DELAY_MS = 4000;
 const SNAPSHOT_MAX_WAIT_MS = 30_000;
@@ -272,9 +274,16 @@ export async function spawn(tab: Tab) {
   const onData = new Channel<ArrayBuffer>();
   onData.onmessage = (buf) => {
     let f = outFilters.get(tab);
-    if (!f) outFilters.set(tab, (f = { dim: createDimFilter(), dec: new TextDecoder() }));
-    // stream: true 讓被切在 chunk 邊界的 UTF-8 字元留到下一塊
-    tab.term.write(f.dim(f.dec.decode(new Uint8Array(buf), { stream: true })));
+    if (!f) outFilters.set(tab, (f = { dim: createDimFilterBytes(), unacked: 0 }));
+    const filter = f;
+    const n = buf.byteLength;
+    // 直接交 bytes：xterm 自己解 UTF-8，被切在 chunk 邊界的多位元組字元會留到下一塊
+    tab.term.write(filter.dim(new Uint8Array(buf)), () => {
+      filter.unacked += n;
+      if (filter.unacked < ACK_EVERY) return;
+      invoke("pty_ack", { id: tab.id, bytes: filter.unacked }).catch(() => {});
+      filter.unacked = 0;
+    });
     tab.outAt = Date.now();
     markDirty(tab);
   };

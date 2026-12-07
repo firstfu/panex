@@ -4,6 +4,24 @@
 >
 > **process-archive.md 的讀法**：預設不讀。要回溯時先 Grep 關鍵字（日期、功能名、表名）定位，再用 offset/limit 只讀那一筆，不得整份讀進來。
 
+## 2026-12-07 — 輸出吞吐量優化（新版 ConPTY、bytes 過濾器、流量控制）＋ Rust edition 2024 與依賴大版本升級（未 commit）
+
+**變更**
+- Windows 改用微軟新版 ConPTY：`scripts/fetch-conpty.mjs`（`beforeBuildCommand` 先跑）下載固定版本、驗 SHA-256 的 `Microsoft.Windows.Console.ConPTY` 1.25.261109001，取 `conpty.dll`＋`OpenConsole.exe` 放 `src-tauri/vendor/conpty/`（gitignore）；`tauri.windows.conf.json` 把兩檔＋MIT 授權文字放進安裝目錄 panex.exe 旁；`build.rs` 也複製到 `target/<profile>/`。portable-pty 本來就會優先載入 exe 旁的 `conpty.dll`，程式不用改。
+- 前端 dim 過濾器改在 raw bytes 上掃描（`sanitize.ts::createDimFilterBytes`），不需改寫的 chunk 原樣交給 `term.write(Uint8Array)`、不再先 TextDecoder；字串版 `createDimFilter` 改成包裝它（還原快照仍用）。
+- 流量控制：前端在 xterm 解析完後累積 256 KB 呼叫 `pty_ack`；`output.rs` 記未回報的 bytes，超過 8 MB 讓該分頁 reader 停讀，2 秒沒有任何回報就放行並維持放行到下一次回報（webview 卡住或被節流時不凍住 shell）；換 channel（reload）歸零。
+- Rust：edition 2021→2024（`job.rs`、`perms.rs` 的 extern 改 `unsafe extern`；macOS 的 `perms.rs` 是手改的）；`cargo update`（tauri 2.12→2.13、wry 0.58）；base64 0.23、notify 9、fontdb 0.24、windows-sys 0.60→0.101。`@tauri-apps/api` ^2.13.0、CI 的 tauri-cli 2.12.3→2.13.0。Tauri 3 只有 alpha，沒升。
+- 測試：`tests/sanitize.test.ts` 加「任意切 chunk 輸出相同」「無改寫不複製」；`output.rs` 加流量控制測試。`operations.md` 改 Rust 測試指令（Windows 不再帶 `TAURI_CONFIG`）並補 ConPTY 說明。
+
+**為什麼**
+- 使用者要求優化效能（大量輸出吞吐量、啟動、記憶體）並升級 Rust。實測瓶頸是 Windows 內建 ConPTY；舊前端過濾器在彩色輸出時比 xterm 解析本身還慢；xterm 待處理超過 50 MB 會直接丟輸出。
+- 啟動與記憶體沒動：highlight.js／markdown-it／search addon 已是 lazy-load，閒置資源早已接近底線。
+
+**驗證與下一步**
+- 前端 56、Rust 59 全過；舊版過濾器對 20 萬組隨機輸入逐位元組一致。測試實例實機：cwd 回報、中文、emoji、PowerShell 色彩正常；大量輸出中 Ctrl+C 不卡；強制結束 panex 時 OpenConsole 與 cmd 一起收掉；NSIS 安裝檔內三檔位於 panex.exe 旁。
+- **沒驗**：macOS（交叉編譯被 objc2 的 C 依賴擋，edition 2024 在 mac 端只人工審過，要靠 CI 或 Mac）；updater（tauri-plugin-updater 2.14.1）本機端到端更新測試與 single-instance 實測——發版前必跑（見 `modules/updates.md`）；從舊版更新上來後 conpty 兩檔是否被正確裝上；真 Claude Code 在新 ConPTY 下的長時間使用。
+- 建議拆兩批進版：效能批與 Rust 升級批。
+
 ## 2026-11-30 — panex-cli open 的說明提醒 agent 別加延遲與 Git Bash 斜線參數，發佈 v0.7.27
 
 **變更**

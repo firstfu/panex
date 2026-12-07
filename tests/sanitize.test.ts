@@ -57,3 +57,34 @@ test("createDimFilter 跨 chunk 的跳脫序列與自設前景", async () => {
   assert.equal(f("2mb"), "\x1b[38;2;114;114;118mb");
   assert.equal(f("\x1b[32mx\x1b[22m"), "\x1b[32mx\x1b[22m"); // 自設綠色後不該被 39 蓋掉
 });
+
+test("createDimFilterBytes 不論怎麼切 chunk，輸出都跟一次處理相同", async () => {
+  const { createDimFilterBytes } = await import("../src/sanitize.ts");
+  const pieces = ["\x1b[", "m", "2", "3", "22", ";", ":", "38", "5", "0", "x", "中", "\x1b", "H", "\r\n", "\x1b[2m", "\x1b[22m", "\x1b[38;2;1;2;3m", "\x1b[m", "\x1b[;3m"];
+  const enc = new TextEncoder();
+  let seed = 7;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed % n);
+  for (let t = 0; t < 2000; t++) {
+    let s = "";
+    for (let i = 0, n = 1 + rnd(30); i < n; i++) s += pieces[rnd(pieces.length)];
+    const bytes = enc.encode(s);
+    const whole = createDimFilterBytes();
+    const expected = Buffer.concat([whole(bytes), whole(new Uint8Array(0))]);
+    const split = createDimFilterBytes();
+    const parts: Uint8Array[] = [];
+    let at = 0;
+    while (at < bytes.length) {
+      const n = 1 + rnd(8);
+      parts.push(split(bytes.slice(at, at + n)));
+      at += n;
+    }
+    assert.deepEqual(Buffer.concat(parts), expected, JSON.stringify(s));
+  }
+});
+
+test("createDimFilterBytes 沒有要改的 chunk 原樣回傳、不複製", async () => {
+  const { createDimFilterBytes } = await import("../src/sanitize.ts");
+  const f = createDimFilterBytes();
+  const chunk = new TextEncoder().encode("\x1b[32mgreen\x1b[0m 中文\r\n");
+  assert.equal(f(chunk), chunk);
+});

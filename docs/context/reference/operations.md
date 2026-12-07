@@ -18,8 +18,9 @@
 
 ## 單元測試
 
+- Windows 的建置會先跑 `scripts/fetch-conpty.mjs`（`beforeBuildCommand`），把新版 ConPTY（`conpty.dll`＋`OpenConsole.exe`）下載到 `src-tauri/vendor/conpty/`（不進 repo），`build.rs` 再複製到 `target/<profile>/`，測試實例與安裝版跑的是同一套 ConPTY。只跑 `cargo build` 而從沒跑過 tauri build 時沒有這兩個檔，panex 會退回系統內建的 ConPTY（慢 7–10 倍），量效能前先確認 exe 旁邊有它們。
 - 前端：`npm test`（Node 內建 `node --test`，跑 `tests/*.test.ts`，靠 Node 的型別剝除直接載入 TS，沒有測試框架依賴）。被測的函式必須放在不 import DOM／Tauri 的模組（例如 `src/sanitize.ts`、`src/settings.ts`）；其他前端模組一載入就會查 DOM、掛事件，不能拿來測。`tests/` 不在 `tsconfig` 的 `include` 裡，編輯器會對 `node:test` 標紅，不影響執行。
-- Rust：在 `src-tauri/` 執行 `RUST_MIN_STACK=134217728 TAURI_CONFIG='{"app":{"macOSPrivateApi":true}}' cargo test`。`TAURI_CONFIG` 讓 build script 看到 private API 已開、不再拒絕 `macos-private-api` feature；這只影響這次編譯，不會改到任何檔案。從零編譯偶爾還是會 `STATUS_STACK_BUFFER_OVERRUN`，重跑即可。
+- Rust：在 `src-tauri/` 執行 `RUST_MIN_STACK=134217728 TAURI_CONFIG='{"app":{"macOSPrivateApi":true}}' cargo test`。**Windows 上（2026-12-07 起，tauri 2.13＋`tauri.windows.conf.json`）改成不帶 `TAURI_CONFIG`**：帶了反而報 `tauri` features 與 allowlist 不符；macOS 是否仍需要尚未驗證。`TAURI_CONFIG` 讓 build script 看到 private API 已開、不再拒絕 `macos-private-api` feature；這只影響這次編譯，不會改到任何檔案。從零編譯偶爾還是會 `STATUS_STACK_BUFFER_OVERRUN`，重跑即可。
 - 要讀寫檔案的邏輯（遷移、`config_set`）做成吃 `&Path` 的 `_at` 版本來測，不要在測試裡改 `XDG_CONFIG_HOME` 這類全域環境變數（測試是平行跑的）。
 
 ## 獨立測試實例（不碰使用者正在用的 panex）

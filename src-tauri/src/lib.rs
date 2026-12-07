@@ -107,6 +107,7 @@ pub fn run() {
             files::file_action,
             pty::shells_list,
             output::pty_set_visible,
+            output::pty_ack,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
