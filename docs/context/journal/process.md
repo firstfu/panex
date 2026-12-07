@@ -4,6 +4,21 @@
 >
 > **process-archive.md 的讀法**：預設不讀。要回溯時先 Grep 關鍵字（日期、功能名、表名）定位，再用 offset/limit 只讀那一筆，不得整份讀進來。
 
+## 2026-12-07 — 發佈 v0.7.28（新版 ConPTY、輸出流量控制、Rust edition 2024）
+
+**變更**
+- `perf-conpty-rust2024` 分支 fast-forward 進 main；版本號改到 0.7.28（同慣例九個檔）。CI 兩平台成功（macOS 也編過 edition 2024），release 已發布，兩個安裝檔與 `latest.json` 的 latest 轉址都指向 v0.7.28。CI 建的 Windows 安裝檔已確認內含 `conpty.dll`、`OpenConsole.exe`、`LICENSE-conpty.txt`。
+- 修正：本機 `tauri build` 把 `Cargo.toml` 的 `macos-private-api` feature 改成空的，被一起 commit 進 `f939f21`；0.7.28 已補回。上一筆說的「Windows 跑 Rust 測試改成不帶 `TAURI_CONFIG`」是誤判（真因就是 feature 被拿掉），`operations.md` 那句已撤回，原指令照舊可用。
+- 流量控制測試放寬 100 ms：Windows 的 condvar 計時等待偶爾提早一個 timer tick 結束，造成偶發失敗。
+
+**為什麼**
+- 使用者要求發新版。這台 Windows 沒有更新簽章金鑰，updater 端到端測試沒跑；使用者知情後決定先發。
+
+**下一步**
+- 下一版發佈前，在 Mac 跑 `modules/updates.md` 的端到端更新測試，確認 0.7.28 能再更新上去（updater 外掛 2.14.1、tauri 2.13）。
+- 確認 0.7.27 使用者經 App 內更新升上來後，安裝目錄裡有 conpty 兩檔。
+- README／網站 Performance 段的安裝檔大小（寫 2.3 MB）早已過時，0.7.28 的 Windows 安裝檔是 4.37 MB。
+
 ## 2026-12-07 — 輸出吞吐量優化（新版 ConPTY、bytes 過濾器、流量控制）＋ Rust edition 2024 與依賴大版本升級（未 commit）
 
 **變更**
